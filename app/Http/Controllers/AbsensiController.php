@@ -4,33 +4,58 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\Absensi;
-use App\Models\PesanChat;
 use App\Models\PengaturanJam;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use chillerlan\QRCode\QRCode;
+use Carbon\Carbon;
 
 class AbsensiController extends Controller
 {
+    private function getJamAturan()
+    {
+        return PengaturanJam::first() ?? PengaturanJam::create([
+            'jam_masuk'     => '07:00:00',
+            'jam_pulang'    => '15:00:00',
+            'batas_alpa'    => '09:00:00',
+            'status_server' => 'buka',
+            'pesan_tutup'   => 'Aplikasi absensi sedang ditutup (Istirahat / Tutup sampai besok).'
+        ]);
+    }
+
+    private function waktuWib()
+    {
+        return Carbon::now('Asia/Jakarta');
+    }
+
     public function index(Request $request)
     {
         $user    = Auth::user();
         $isAdmin = ($user->role === 'admin');
-        $hariIni = now()->toDateString();
+        $hariIni = $this->waktuWib()->toDateString();
+        $wktSkrg = $this->waktuWib()->format('H:i:s');
 
-        $jamAturan = PengaturanJam::first() ?? (object)[
-            'masuk_mulai'    => '06:00',
-            'masuk_selesai'  => '11:59',
-            'pulang_mulai'   => '12:00',
-            'pulang_selesai' => '23:59',
-            'status_server'  => 'buka',
-            'pesan_tutup'    => 'Server absensi sedang ditutup sementara.'
-        ];
+        $jamAturan = $this->getJamAturan();
 
-        $todayData = Absensi::where('user_id', $user->id)
-            ->where('tanggal', $hariIni)
-            ->first();
+        if (!$isAdmin) {
+            $existing = Absensi::where('user_id', $user->id)->where('tanggal', $hariIni)->first();
+            if (!$existing && $wktSkrg > $jamAturan->batas_alpa) {
+                Absensi::create([
+                    'user_id'    => $user->id,
+                    'tanggal'    => $hariIni,
+                    'status'     => 'Alpa',
+                    'keterangan' => 'Alpa Otomatis (Tidak absen sampai pukul ' . $jamAturan->batas_alpa . ' WIB)'
+                ]);
+            }
+        }
+
+        if (!$isAdmin && $jamAturan->status_server === 'tutup') {
+            return view('absensi.tutup', compact('user', 'jamAturan'));
+        }
+
+        $todayData = Absensi::where('user_id', $user->id)->where('tanggal', $hariIni)->first();
 
         $query = Absensi::with('user')
             ->join('users', 'absensis.user_id', '=', 'users.id')
@@ -49,40 +74,56 @@ class AbsensiController extends Controller
             });
         }
 
-        if ($request->filled('tgl')) {
-            $query->whereDate('absensis.tanggal', $request->tgl);
-        }
-
-        $daftarAbsensi = $query
-            ->orderBy('absensis.tanggal', 'desc')
-            ->orderBy('users.name', 'asc')
-            ->get();
-
-        $daftarSiswa = $isAdmin
-            ? User::where('role', 'siswa')->orderBy('name', 'asc')->get()
-            : collect();
+        $daftarAbsensi = $query->orderBy('absensis.tanggal', 'desc')->orderBy('users.name', 'asc')->get();
+        $baseHost = $request->getSchemeAndHttpHost(); // Otomatis mendeteksi IP/Host Laragon (misal http://192.168.x.x:8080)
 
         return view('absensi.index', compact(
-            'user',
-            'isAdmin',
-            'hariIni',
-            'jamAturan',
-            'todayData',
-            'daftarAbsensi',
-            'daftarSiswa'
+            'user', 'isAdmin', 'hariIni', 'jamAturan', 'todayData', 'daftarAbsensi', 'baseHost'
         ));
+    }
+
+    public function simpanPengaturanJam(Request $request)
+    {
+        $user = Auth::user();
+        if ($user->role !== 'admin') {
+            abort(403, 'Akses khusus Admin.');
+        }
+
+        $request->validate([
+            'jam_masuk'     => 'required',
+            'jam_pulang'    => 'required',
+            'batas_alpa'    => 'required',
+            'status_server' => 'required|in:buka,tutup',
+            'pesan_tutup'   => 'nullable|string|max:255',
+        ]);
+
+        $aturan = $this->getJamAturan();
+        $aturan->update([
+            'jam_masuk'     => $request->jam_masuk,
+            'jam_pulang'    => $request->jam_pulang,
+            'batas_alpa'    => $request->batas_alpa,
+            'status_server' => $request->status_server,
+            'pesan_tutup'   => $request->pesan_tutup ?? 'Aplikasi absensi sedang ditutup sementara.',
+        ]);
+
+        return back()->with('sukses', 'Pengaturan jam & status server berhasil diperbarui.');
     }
 
     public function store(Request $request)
     {
         $user = Auth::user();
-        $hariIni = now()->toDateString();
+        $hariIni = $this->waktuWib()->toDateString();
+        $wktSkrg = $this->waktuWib()->format('H:i:s');
+        $jamAturan = $this->getJamAturan();
+
+        if ($jamAturan->status_server === 'tutup') {
+            return back()->with('error', 'Server sedang ditutup oleh Admin. Presensi ditolak.');
+        }
 
         $request->validate([
-            'status'     => 'required|string',
+            'status'     => 'required|in:Hadir,Izin,Sakit',
             'keterangan' => 'nullable|string|max:255',
             'bukti_foto' => 'nullable|image|mimes:jpg,jpeg,png|max:5120',
-            'bukti_video'=> 'nullable|mimes:mp4,mov,avi|max:10240',
         ]);
 
         $fotoPath = null;
@@ -90,182 +131,118 @@ class AbsensiController extends Controller
             $fotoPath = $request->file('bukti_foto')->store('bukti_absen', 'public');
         }
 
-        $videoPath = null;
-        if ($request->hasFile('bukti_video')) {
-            $videoPath = $request->file('bukti_video')->store('bukti_absen', 'public');
-        }
-
         Absensi::updateOrCreate(
+            ['user_id' => $user->id, 'tanggal' => $hariIni],
             [
-                'user_id' => $user->id,
-                'tanggal' => $hariIni,
-            ],
-            [
-                'status'      => $request->status,
-                'keterangan'  => $request->keterangan,
-                'bukti_foto'  => $fotoPath,
-                'bukti_video' => $videoPath,
+                'status'     => $request->status,
+                'jam_masuk'  => $wktSkrg,
+                'keterangan' => $request->keterangan ?: ($request->status === 'Hadir' ? 'Hadir tepat waktu' : $request->status),
+                'bukti_foto' => $fotoPath,
             ]
         );
 
-        return back()->with('sukses', 'Presensi kehadiran berhasil dikirim.');
+        return back()->with('sukses', 'Presensi kehadiran berhasil dikirim pada pukul ' . $wktSkrg . ' WIB.');
     }
 
-    public function halamanizin()
+    public function update(Request $request, $id)
     {
         $user = Auth::user();
-        $riwayatIzin = Absensi::where('user_id', $user->id)
-            ->whereIn('status', ['Izin', 'Sakit'])
-            ->orderBy('tanggal', 'desc')
-            ->get();
+        if ($user->role !== 'admin') { abort(403); }
 
-        return view('absensi.izin', compact('user', 'riwayatIzin'));
+        $request->validate([
+            'status'     => 'required|in:Hadir,Izin,Sakit,Alpa',
+            'keterangan' => 'nullable|string|max:255',
+        ]);
+
+        $absensi = Absensi::findOrFail($id);
+        $absensi->update([
+            'status'     => $request->status,
+            'keterangan' => $request->keterangan,
+        ]);
+
+        return back()->with('sukses', 'Data presensi berhasil diperbarui oleh Admin.');
     }
 
-    public function profilSiswa()
+    public function destroy($id)
+    {
+        $user = Auth::user();
+        if ($user->role !== 'admin') { abort(403); }
+
+        $absensi = Absensi::findOrFail($id);
+        if ($absensi->bukti_foto && Storage::disk('public')->exists($absensi->bukti_foto)) {
+            Storage::disk('public')->delete($absensi->bukti_foto);
+        }
+        $absensi->delete();
+
+        return back()->with('sukses', 'Data presensi berhasil dihapus.');
+    }
+
+    public function kartuQr(Request $request, $id = null)
     {
         $user = Auth::user();
         $isAdmin = ($user->role === 'admin');
 
-        return view('absensi.profil', compact('user', 'isAdmin'));
+        $daftarSiswa = ($isAdmin && !$id)
+            ? User::where('role', 'siswa')->orderBy('name', 'asc')->get()
+            : User::where('id', ($isAdmin ? $id : $user->id))->get();
+
+        $baseHost = $request->getSchemeAndHttpHost();
+
+        $kartuList = $daftarSiswa->map(function ($siswa) use ($baseHost) {
+            $token = $siswa->getOrCreateQrToken();
+            $scanUrl = $baseHost . '/absensi/qr/' . urlencode($siswa->nis) . '/' . $token;
+            return (object) [
+                'siswa'   => $siswa,
+                'scanUrl' => $scanUrl,
+                'qrImage' => (new QRCode())->render($scanUrl),
+            ];
+        });
+
+        return view('absensi.qr-kartu', compact('user', 'isAdmin', 'kartuList', 'baseHost'));
     }
 
-    public function updateProfilSiswa(Request $request)
+    public function halamanScanQr($nis, $token)
     {
         $user = Auth::user();
-
-        $request->validate([
-            'name'        => 'required|string|max:100',
-            'kelas'       => 'nullable|string|max:50',
-            'no_hp_ortu'  => 'nullable|string|max:100',
-            'foto_profil' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120',
-        ]);
-
-        $user->name = trim($request->input('name'));
-        $user->kelas = trim($request->input('kelas', $user->kelas));
-        $user->no_hp_ortu = trim($request->input('no_hp_ortu', $user->no_hp_ortu));
-
-        if ($request->hasFile('foto_profil')) {
-            if ($user->foto_profil && Storage::disk('public')->exists($user->foto_profil)) {
-                Storage::disk('public')->delete($user->foto_profil);
-            }
-            $user->foto_profil = $request->file('foto_profil')->store('profil_foto', 'public');
+        if (!$user || ($user->role === 'siswa' && $user->nis !== $nis)) {
+            abort(403, 'Akses pemindaian QR khusus untuk akun pemilik yang sedang aktif.');
         }
 
-        if ($request->filled('password_baru')) {
-            $request->validate([
-                'password_lama' => 'required|string',
-                'password_baru' => 'required|string|min:6|confirmed',
-            ]);
-
-            if (!Hash::check($request->input('password_lama'), $user->password)) {
-                return back()->with('error', 'Kata sandi lama Anda salah.');
-            }
-
-            $user->password = Hash::make($request->input('password_baru'));
+        $jamAturan = $this->getJamAturan();
+        if ($jamAturan->status_server === 'tutup') {
+            $siswa = User::where('nis', $nis)->firstOrFail();
+            return view('absensi.tutup', compact('user', 'jamAturan', 'siswa'));
         }
 
-        $user->save();
+        $siswa = User::where('nis', $nis)->where('qr_token', $token)->where('role', 'siswa')->firstOrFail();
+        $hariIni = $this->waktuWib()->toDateString();
+        $todayData = Absensi::where('user_id', $siswa->id)->where('tanggal', $hariIni)->first();
 
-        return redirect()->route('profil.index')->with('sukses', 'Profil berhasil diperbarui.');
+        return view('absensi.scan_qr', compact('siswa', 'token', 'user', 'todayData', 'jamAturan'));
     }
-
-    public function hapusAkunSiswa(Request $request)
-    {
-        $user = Auth::user();
-
-        if ($user->role === 'admin') {
-            return back()->with('error', 'Akun Administrator tidak dapat dihapus.');
-        }
-
-        $request->validate(['konfirmasi_password' => 'required|string']);
-
-        if (!Hash::check($request->input('konfirmasi_password'), $user->password)) {
-            return back()->with('error', 'Kata sandi konfirmasi salah.');
-        }
-
-        $daftarAbsensi = Absensi::where('user_id', $user->id)->get();
-        foreach ($daftarAbsensi as $abs) {
-            if ($abs->bukti_foto && Storage::disk('public')->exists($abs->bukti_foto)) {
-                Storage::disk('public')->delete($abs->bukti_foto);
-            }
-            if ($abs->bukti_video && Storage::disk('public')->exists($abs->bukti_video)) {
-                Storage::disk('public')->delete($abs->bukti_video);
-            }
-        }
-
-        if ($user->foto_profil && Storage::disk('public')->exists($user->foto_profil)) {
-            Storage::disk('public')->delete($user->foto_profil);
-        }
-
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-        $user->delete();
-
-        return redirect()->route('login')->with('sukses', 'Akun berhasil dihapus.');
-    }
-
-    public function showLogin() { return view('auth.login'); }
-    public function showRegister() { return view('auth.register'); }
-    public function showAdminLogin() { return view('auth.admin_login'); }
-    public function showAdminRegister() { return view('auth.admin_register'); }
 
     public function prosesLogin(Request $request) 
     {
-        $request->validate([
-            'nis' => 'required',
-            'password' => 'required'
-        ]);
-
+        $request->validate(['nis' => 'required', 'password' => 'required']);
         $field = filter_var($request->nis, FILTER_VALIDATE_EMAIL) ? 'email' : 'nis';
 
-        if (Auth::attempt([$field => $request->nis, 'password' => $request->password])) {
+        if (Auth::attempt([$field => $request->nis, 'password' => $request->password, 'role' => 'siswa'])) {
             $request->session()->regenerate();
             return redirect()->intended('/');
         }
-
-        return back()->withErrors(['nis' => 'NIS/Email atau password yang Anda masukkan salah.'])->withInput();
+        return back()->withErrors(['nis' => 'NIS/Email atau password salah.'])->withInput();
     }
 
     public function prosesAdminLogin(Request $request) 
     {
-        $request->validate([
-            'nis' => 'required',
-            'password' => 'required'
-        ]);
-
+        $request->validate(['nis' => 'required', 'password' => 'required']);
         $field = filter_var($request->nis, FILTER_VALIDATE_EMAIL) ? 'email' : 'nis';
 
         if (Auth::attempt([$field => $request->nis, 'password' => $request->password, 'role' => 'admin'])) {
             $request->session()->regenerate();
             return redirect()->intended('/');
         }
-
-        return back()->withErrors(['nis' => 'Akun admin atau password salah.'])->withInput();
-    }
-
-    public function prosesRegister(Request $request) 
-    {
-        $request->validate([
-            'name' => 'required|string|max:100',
-            'nis' => 'required|unique:users,nis',
-            'kelas' => 'required',
-            'email' => 'nullable|email|unique:users,email',
-            'password' => 'required|min:6'
-        ]);
-
-        $user = User::create([
-            'name' => $request->name,
-            'nis' => $request->nis,
-            'email' => $request->email,
-            'kelas' => $request->kelas,
-            'role' => 'siswa',
-            'password' => Hash::make($request->password)
-        ]);
-
-        Auth::login($user);
-        return redirect()->route('absensi.index')->with('sukses', 'Pendaftaran berhasil.');
+        return back()->withErrors(['nis' => 'Akses ditolak! Bukan akun Administrator.'])->withInput();
     }
 
     public function logout(Request $request) 
@@ -276,32 +253,12 @@ class AbsensiController extends Controller
         return redirect()->route('login');
     }
 
-    public function kartuQr($id = null) 
+    public function cekRealtime()
     {
-        $user = Auth::user();
-        if ($id && $user->role === 'admin') {
-            $targetUser = User::findOrFail($id);
-        } else {
-            $targetUser = $user;
-        }
-        return view('absensi.qr-kartu', compact('targetUser', 'user'));
+        $jamAturan = $this->getJamAturan();
+        return response()->json([
+            'status_server' => $jamAturan->status_server,
+            'apk_tutup'     => ($jamAturan->status_server === 'tutup')
+        ]);
     }
-
-    public function halamanScanQr($nis, $token) 
-    {
-        $user = Auth::user();
-        if (!$user || ($user->role === 'siswa' && $user->nis !== $nis)) {
-            abort(403, 'Akses pemindaian QR ini khusus untuk akun pemilik yang sedang aktif.');
-        }
-        return view('absensi.scan', compact('nis', 'token', 'user'));
-    }
-
-    public function update(Request $request, $id) { return back(); }
-    public function destroy($id) { return back(); }
-    public function simpanPengaturanJam(Request $request) { return back(); }
-    public function persetujuanEdit($id) { return back(); }
-    public function prosesScanQr(Request $request, $nis, $token) { return back(); }
-    public function mintaEdit($id) { return back(); }
-    public function siswaUpdate(Request $request, $id) { return back(); }
-    public function lihatBukti($id, $tipe) { return back(); }
 }

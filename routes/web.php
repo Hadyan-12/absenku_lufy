@@ -40,9 +40,10 @@ Route::middleware('auth')->group(function () {
 
     Route::put('/absensi/{id}', [AbsensiController::class, 'update'])->name('absensi.update');
     Route::delete('/absensi/{id}', [AbsensiController::class, 'destroy'])->name('absensi.destroy');
+        Route::post('/admin/pengaturan-jam', [AbsensiController::class, 'simpanPengaturanJam'])->name('admin.pengaturan.jam');
     Route::post('/pengaturan-jam', [AbsensiController::class, 'simpanPengaturanJam'])->name('jam.update');
+    
     Route::post('/absensi/{id}/persetujuan-edit', [AbsensiController::class, 'persetujuanEdit'])->name('absensi.persetujuan');
-
     Route::get('/absensi/kartu-qr/{id?}', [AbsensiController::class, 'kartuQr'])->name('absensi.qr.kartu');
     Route::get('/absensi/qr/{nis}/{token}', [AbsensiController::class, 'halamanScanQr'])->name('absensi.qr.scan');
     Route::post('/absensi/qr/{nis}/{token}', [AbsensiController::class, 'prosesScanQr'])->name('absensi.qr.simpan');
@@ -51,7 +52,9 @@ Route::middleware('auth')->group(function () {
     Route::put('/absensi/{id}/siswa-update', [AbsensiController::class, 'siswaUpdate'])->name('absensi.siswa_update');
 
     Route::get('/bukti/{id}/{tipe}', [AbsensiController::class, 'lihatBukti'])->name('absensi.bukti');
-    Route::get('/absensi/cek-realtime', [AbsensiController::class, 'cekRealtime'])->name('absensi.realtime');
+    
+    Route::get('/absensi/cek-realtime', [AbsensiController::class, 'cekRealtime'])->name('absensi.cek.realtime');
+    Route::get('/absensi/realtime', [AbsensiController::class, 'cekRealtime'])->name('absensi.realtime');
 
     Route::get('/profil', [AbsensiController::class, 'profilSiswa'])->name('profil.index');
     Route::put('/profil', [AbsensiController::class, 'updateProfilSiswa'])->name('profil.update');

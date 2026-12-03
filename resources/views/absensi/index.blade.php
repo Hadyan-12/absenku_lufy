@@ -37,7 +37,7 @@
         .clock-badge { background: #0f172a; border: 1px solid #334155; color: #38bdf8; padding: 6px 14px; border-radius: 10px; font-weight: 700; font-size: 0.85rem; }
         .btn-logout { background: #dc2626; color: #fff; border: none; padding: 8px 16px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
 
-        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
         .stat-card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 16px; }
         .stat-title { font-size: 0.72rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; }
         .stat-val { font-size: 1.6rem; font-weight: 800; margin-top: 4px; }
@@ -67,6 +67,7 @@
         .status-Hadir { background: #065f46; color: #a7f3d0; }
         .status-Izin { background: #92400e; color: #fde68a; }
         .status-Sakit { background: #991b1b; color: #fecaca; }
+        .status-Alpa { background: #7f1d1d; color: #fee2e2; }
 
         .alert { padding: 14px 18px; border-radius: 14px; font-size: 0.88rem; font-weight: 700; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; }
         .alert-sukses { background: #065f46; color: #d1fae5; border: 1px solid #059669; }
@@ -95,7 +96,7 @@
 
 <div id="chatPopup" class="chat-notification-popup">
     <div style="font-size: 0.75rem; color: #38bdf8; font-weight: 700; margin-bottom: 2px;">Pesan Baru Masuk</div>
-    <div id="chatPopupText" style="font-size: 0.88rem; font-weight: 600; color: #fff;">Ada pesan dari admin/siswa.</div>
+    <div id="chatPopupText" style="font-size: 0.88rem; font-weight: 600; color: #fff;">Ada pesan baru.</div>
 </div>
 
 <div class="layout-wrapper">
@@ -132,12 +133,6 @@
             </div>
         @endif
 
-        @if(isset($jamAturan->status_server) && $jamAturan->status_server === 'tutup')
-            <div class="alert alert-error">
-                <span>🔔 PEMBERITAHUAN: {{ $jamAturan->pesan_tutup ?? 'Server absensi sedang ditutup (Istirahat / Tutup sampai besok).' }}</span>
-            </div>
-        @endif
-
         <div class="top-bar">
             <div>
                 <h1 style="font-size: 1.25rem; font-weight: 800;">
@@ -156,18 +151,53 @@
             </div>
         </div>
 
+        @if($isAdmin)
+        <div class="card" style="border-left: 5px solid #2563eb; background: #1e293b; margin-bottom: 20px;">
+            <div class="card-title" style="color: #38bdf8;">⚙️ Panel Kontrol &amp; Pengaturan Jam Realtime (Host: {{ $baseHost }})</div>
+            <form action="{{ route('admin.pengaturan.jam') }}" method="POST">
+                @csrf
+                <div class="form-grid">
+                    <div>
+                        <label style="font-size:0.75rem; color:#94a3b8;">Jam Masuk</label>
+                        <input type="time" name="jam_masuk" value="{{ $jamAturan->jam_masuk }}" class="form-control" required>
+                    </div>
+                    <div>
+                        <label style="font-size:0.75rem; color:#94a3b8;">Jam Pulang</label>
+                        <input type="time" name="jam_pulang" value="{{ $jamAturan->jam_pulang }}" class="form-control" required>
+                    </div>
+                    <div>
+                        <label style="font-size:0.75rem; color:#94a3b8;">Batas Alpa Otomatis</label>
+                        <input type="time" name="batas_alpa" value="{{ $jamAturan->batas_alpa }}" class="form-control" required>
+                    </div>
+                    <div>
+                        <label style="font-size:0.75rem; color:#94a3b8;">Status Server Absen</label>
+                        <select name="status_server" class="form-control" required>
+                            <option value="buka" {{ $jamAturan->status_server == 'buka' ? 'selected' : '' }}>🟢 BUKA (Aktif)</option>
+                            <option value="tutup" {{ $jamAturan->status_server == 'tutup' ? 'selected' : '' }}>🔴 TUTUP / Istirahat</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="margin-top:10px;">
+                    <label style="font-size:0.75rem; color:#94a3b8;">Pesan Pengumuman Penutupan / Istirahat</label>
+                    <input type="text" name="pesan_tutup" value="{{ $jamAturan->pesan_tutup }}" class="form-control" placeholder="Contoh: Istirahat siang sampai pukul 13.00 WIB">
+                </div>
+                <button type="submit" style="margin-top:12px; background:#059669; color:#fff; border:none; padding:10px 18px; border-radius:10px; font-weight:700; cursor:pointer;">💾 Simpan Pengaturan Server</button>
+            </form>
+        </div>
+        @endif
+
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-title">Hadir Tercatat</div>
                 <div class="stat-val" style="color: #34d399;">{{ $daftarAbsensi->where('status', 'Hadir')->count() }}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-title">Izin</div>
-                <div class="stat-val" style="color: #fbbf24;">{{ $daftarAbsensi->where('status', 'Izin')->count() }}</div>
+                <div class="stat-title">Izin / Sakit</div>
+                <div class="stat-val" style="color: #fbbf24;">{{ $daftarAbsensi->whereIn('status', ['Izin', 'Sakit'])->count() }}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-title">Sakit</div>
-                <div class="stat-val" style="color: #f87171;">{{ $daftarAbsensi->where('status', 'Sakit')->count() }}</div>
+                <div class="stat-title">Alpa Otomatis</div>
+                <div class="stat-val" style="color: #f87171;">{{ $daftarAbsensi->where('status', 'Alpa')->count() }}</div>
             </div>
         </div>
 
@@ -203,12 +233,6 @@
                         </div>
                         <input type="file" name="bukti_foto" id="inputBuktiFoto" accept="image/*" capture="environment" class="form-control" style="margin-top:6px; font-size:0.8rem;">
                     </div>
-
-                    <div class="media-box">
-                        <div style="font-size:0.82rem; font-weight:700; margin-bottom:6px;">🎬 Rekam Video Singkat</div>
-                        <p style="font-size:0.75rem; color:#94a3b8; margin-bottom:10px;">Unggah video bukti kehadiran singkat (Maks 10MB).</p>
-                        <input type="file" name="bukti_video" accept="video/*" capture="camcorder" class="form-control" style="font-size:0.8rem;">
-                    </div>
                 </div>
 
                 <button type="submit" class="btn-submit">✅ Kirim Presensi Sekarang</button>
@@ -231,9 +255,11 @@
                         <tr>
                             <th>Tanggal</th>
                             @if($isAdmin) <th>Siswa &amp; Kelas</th> @endif
+                            <th>Jam Masuk</th>
                             <th>Status</th>
                             <th>Keterangan</th>
-                            <th>Bukti Media</th>
+                            <th>Bukti</th>
+                            @if($isAdmin) <th>Aksi Admin</th> @endif
                         </tr>
                     </thead>
                     <tbody>
@@ -246,23 +272,29 @@
                                 <span style="font-size:0.75rem; color:#94a3b8;">{{ $abs->user->nis ?? '-' }} • {{ $abs->user->kelas ?? '-' }}</span>
                             </td>
                             @endif
+                            <td>{{ $abs->jam_masuk ? \Carbon\Carbon::parse($abs->jam_masuk)->format('H:i:s') : '-' }}</td>
                             <td><span class="status-badge status-{{ $abs->status }}">{{ $abs->status }}</span></td>
                             <td>{{ $abs->keterangan ?: '-' }}</td>
                             <td>
                                 @if($abs->bukti_foto)
                                     <a href="{{ asset('storage/' . $abs->bukti_foto) }}" target="_blank" style="color:#60a5fa; text-decoration:none; font-weight:700; font-size:0.8rem;">🖼️ Foto</a>
-                                @endif
-                                @if($abs->bukti_video)
-                                    <br><a href="{{ asset('storage/' . $abs->bukti_video) }}" target="_blank" style="color:#34d399; text-decoration:none; font-weight:700; font-size:0.8rem;">🎬 Video</a>
-                                @endif
-                                @if(!$abs->bukti_foto && !$abs->bukti_video)
+                                @else
                                     <span style="color:#64748b; font-size:0.78rem;">-</span>
                                 @endif
                             </td>
+                            @if($isAdmin)
+                            <td>
+                                <form action="{{ route('absensi.destroy', $abs->id) }}" method="POST" onsubmit="return confirm('Yakin ingin menghapus data presensi ini?')" style="display:inline;">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:8px; font-size:0.75rem; font-weight:700; cursor:pointer;">Hapus</button>
+                                </form>
+                            </td>
+                            @endif
                         </tr>
                         @empty
                         <tr>
-                            <td colspan="{{ $isAdmin ? 5 : 4 }}" style="text-align:center; padding:24px; color:#94a3b8;">
+                            <td colspan="{{ $isAdmin ? 7 : 6 }}" style="text-align:center; padding:24px; color:#94a3b8;">
                                 Belum ada data presensi yang tercatat.
                             </td>
                         </tr>
@@ -279,7 +311,7 @@
     <a href="{{ route('absensi.izin') }}">📄<span>Izin</span></a>
     <a href="{{ route('chat.index') }}">💬<span>Chat</span></a>
     <a href="{{ route('absensi.qr.kartu') }}">📇<span>QR</span></a>
-    <a href="{{ route('profil.index') }}">👤<span>Profil</span></a>
+    <a href="{{ route('profil.index') }}" class="profil">👤<span>Profil</span></a>
 </nav>
 
 <script>
@@ -334,13 +366,6 @@
                 streamKamera.getTracks().forEach(t => t.stop());
             }
         }, 'image/jpeg', 0.85);
-    }
-
-    function triggerChatNotification(pesan) {
-        const popup = document.getElementById('chatPopup');
-        document.getElementById('chatPopupText').textContent = pesan;
-        popup.style.display = 'block';
-        setTimeout(() => { popup.style.display = 'none'; }, 5000);
     }
 </script>
 </body>
